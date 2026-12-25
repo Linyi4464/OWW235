@@ -1,11 +1,21 @@
 #
-# TWRP device tree - OPPO Watch X2 (OWW251), Qualcomm monaco (SDW4100 class)
+# TWRP device tree - OPPO Watch Sport (OWW235), Qualcomm monaco (SDW4100 class)
 # Pure 32-bit arm, A-only partitions, dynamic partitions inside /super.
 #
-# 所有数值均取自真机 GPT / super 元数据 / 原厂 fstab.qcom，不用生成器占位值。
+# 由 Stvev25/OWW251-TWRP（OPPO Watch X2）crypto-4.1 分支移植。
+# 两台机器同平台：qcom,msm-id 0x1e6、board-id 0x10022、同一块 RM69090 面板、
+# 同一套高通 vendor 二进制（OWW235 A.81 固件里的 keymaster / gatekeeper / qseecom
+# 等与本树 prebuilt 逐字节一致），所以 crypto 的 prebuilt 与配置原样沿用；
+# 内核 / dtb / dtbo 换成 OWW235 A.81 原厂 recovery.img 里的那一份。
+#
+# 所有数值均为 OWW235 A.81 实测，不用生成器占位值：
+#   boot/recovery 头、cmdline、os 版本   -> 原厂 boot.img / recovery.img 头部
+#   分区大小、super 组与逻辑分区          -> 真机 /proc/partitions + super.img 的 liblp 元数据
+#   fstab 的文件系统参数                  -> 原厂 recovery ramdisk 里的 recovery.fstab
+#   指纹 / 机型名                         -> 原厂 recovery ramdisk 里的 build_default.prop
 #
 
-DEVICE_PATH := device/oppo/OWW251
+DEVICE_PATH := device/oppo/OWW235
 
 # 允许最小 manifest
 ALLOW_MISSING_DEPENDENCIES := true
@@ -51,7 +61,10 @@ BOARD_KERNEL_PAGESIZE := 4096
 # TWRP 没有这个 prop，只能从 cmdline 补。
 BOARD_KERNEL_CMDLINE := console=ttyMSM0,115200n8 earlycon=msm_geni_serial,0x4a98000 androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.memcg=1 lpm_levels.sleep_disabled=1 video=vfb:640x400,bpp=32,memsize=3072000 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 vmalloc=300M loop.max_part=7 iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 cgroup.memory=nokmem,nosocket buildvariant=user androidboot.dynamic_partitions=true
 
-# prebuilt 内核 / dtb / recovery_dtbo（全部取自本机 recovery.img）
+# prebuilt 内核 / dtb / recovery_dtbo（全部取自 OWW235 A.81 原厂 recovery.img 的
+# kernel / dtb / recovery_dtbo 三个 section；原厂 boot.img 的 kernel 与 dtb 与之完全相同）。
+# recovery_dtbo 里是本机 4 个 oplus,project-id 的板级覆盖层，ABL 按真机项目号选一个套用，
+# 所以必须用 OWW235 自己的 dtbo，不能沿用 X2 的。
 TARGET_FORCE_PREBUILT_KERNEL := true
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/zImage
 TARGET_PREBUILT_DTB := $(DEVICE_PATH)/prebuilt/dtb.img
@@ -68,10 +81,10 @@ BOARD_MKBOOTIMG_ARGS += --dtb $(TARGET_PREBUILT_DTB)
 BOARD_MKBOOTIMG_ARGS += --os_version 11.0.0 --os_patch_level 2024-03
 
 # ---------------------------------------------------------------------------
-# 分区（GPT 实测）
+# 分区（OWW235 真机实测：recovery 64 MiB、cache 256 MiB、boot 32 MiB、super 4 GiB）
 # ---------------------------------------------------------------------------
-BOARD_BOOTIMAGE_PARTITION_SIZE := 33554432        # 65536 sectors = 32 MiB
-BOARD_RECOVERYIMAGE_PARTITION_SIZE := 67108864    # 131072 sectors = 64 MiB
+BOARD_BOOTIMAGE_PARTITION_SIZE := 33554432        # 32 MiB
+BOARD_RECOVERYIMAGE_PARTITION_SIZE := 67108864    # 64 MiB
 BOARD_CACHEIMAGE_PARTITION_SIZE := 268435456      # 256 MiB
 BOARD_FLASH_BLOCK_SIZE := 262144
 
@@ -83,15 +96,17 @@ TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
 TARGET_COPY_OUT_VENDOR := vendor
 
-# /metadata 独立分区（userdata 为 metadata 加密 + wrappedkey，必须有）
+# /metadata 独立分区（原厂 fstab：/metadata 带 wrappedkey 标志；必须有）
 BOARD_USES_METADATA_PARTITION := true
 
-# 动态分区：真机 super 元数据里组名是 qti_dynamic_partitions，
-# 只包含 system / system_ext / vendor / product（没有 odm！）
+# 动态分区（OWW235 A.81 super.img 的 liblp 元数据实测）：
+#   super 4 GiB，组名 qti_dynamic_partitions，组上限 4294967296，已用 3.66 GiB；
+#   组里只有 vendor(1025 MiB) / system(2560 MiB) / product / system_ext —— 没有 odm。
+#   （原厂 recovery.fstab 里那一行 odm 是高通参考残留，super 里并不存在。）
 BOARD_SUPER_PARTITION_SIZE := 4294967296
 BOARD_SUPER_PARTITION_GROUPS := qti_dynamic_partitions
 BOARD_QTI_DYNAMIC_PARTITIONS_PARTITION_LIST := system system_ext vendor product
-BOARD_QTI_DYNAMIC_PARTITIONS_SIZE := 4290772992
+BOARD_QTI_DYNAMIC_PARTITIONS_SIZE := 4294967296
 
 # ---------------------------------------------------------------------------
 # Recovery
@@ -108,8 +123,13 @@ TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery/root/system/etc/recovery.fstab
 TARGET_RECOVERY_DEVICE_DIRS += $(DEVICE_PATH)
 
 # ---------------------------------------------------------------------------
-# AVB（保持与原镜像一致；解锁状态下不校验）
+# AVB：recovery.img 带 hash footer，用 AOSP 测试密钥签名（与上游 x2 树一致）
 # ---------------------------------------------------------------------------
+# OWW235 A.81 原厂 vbmeta 链里只有 boot / dtbo 的 hash 描述符，没有 recovery；
+# 原厂 recovery.img 自带一个用 OPPO 密钥签的 footer。这里按上游 crypto-4.1 的做法，
+# 给 TWRP 的 recovery.img 重新生成 footer，签名密钥换成 AOSP 的测试密钥：
+#   external/avb/test/data/testkey_rsa4096.pem   （SHA256_RSA4096）
+# CI 的 "Verify image" 步骤会用这把密钥做 avbtool verify_image，签不对直接失败。
 BOARD_AVB_ENABLE := true
 BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
 BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
@@ -148,7 +168,7 @@ TW_NO_SCREEN_TIMEOUT := true
 TW_MAX_BRIGHTNESS := 255
 TW_DEFAULT_BRIGHTNESS := 128
 TW_BRIGHTNESS_PATH := /sys/class/backlight/panel0-backlight/brightness
-TW_DEVICE_VERSION := OWW251
+TW_DEVICE_VERSION := OWW235
 TW_SKIP_COMPATIBILITY_CHECK := true
 
 # 本机 ABL 不传 androidboot.usbcontroller，TWRP 自带的 legacy android_usb init rc
@@ -159,7 +179,7 @@ TW_SKIP_COMPATIBILITY_CHECK := true
 # （adb / sideload / fastboot 的 g1 建链、functionfs 挂载、UDC 绑定全在里面）。
 # 再自己写一份 init.recovery.usb.rc 会和它抢同一个 g1，adb 反而起不来。
 
-TW_OVERRIDE_SYSTEM_PROPS := "ro.build.fingerprint=OPPO/OWW251/OWW251:11/RKQ1.220916.001.11_A.87.250318010337/01:user/release-keys;ro.product.name=OWW251;ro.product.device=OWW251;ro.product.model=OWW251;ro.product.brand=OPPO;ro.product.manufacturer=OPPO;ro.hardware=qcom"
+TW_OVERRIDE_SYSTEM_PROPS := "ro.build.fingerprint=OPPO/OWW235/OWW235:11/RKQ1.220916.001.11_A.81.261009234121/01:user/release-keys;ro.product.name=OWW235;ro.product.device=OWW235;ro.product.model=OWW235;ro.product.brand=OPPO;ro.product.manufacturer=OPPO;ro.hardware=qcom"
 
 # ---------------------------------------------------------------------------
 # 修复 1：动态分区必须开这个才会 map /dev/block/mapper/*
@@ -182,11 +202,11 @@ TW_HAS_DOWNLOAD_MODE := true
 # ---------------------------------------------------------------------------
 # 依据：原厂 recovery.fstab 的 /data 只有
 #   fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0
-# 没有 metadata_encryption= / keydirectory=（/metadata 上的 wrappedkey 是给
-# checkpoint=fs 用的，不是 metadata 加密）。所以这台机没有 dm-default-key，
-# 千万不要给 /data 写 metadata_encryption / keydirectory，否则 TWRP 会去解
-# 一个根本不存在的 metadata 加密层，日志里只剩
-# “Unable to decrypt metadata encryption”。
+# 没有 metadata_encryption=（/metadata 上的 wrappedkey 是给 checkpoint=fs 用的，
+# 不是 metadata 加密）。所以这台机没有 dm-default-key，千万不要给 /data 写
+# metadata_encryption=，否则 TWRP 会去解一个根本不存在的 metadata 加密层，
+# 日志里只剩“Unable to decrypt metadata encryption”。keydirectory= 则可以显式
+# 写成默认值 /data/unencrypted/key（TWRP 用它定位 DE key，见下面的配套说明）。
 #
 # TW_INCLUDE_CRYPTO 打开后，TWRP 11 的 bootable/recovery/Android.mk 会自动补
 # -DUSE_FSCRYPT -DTW_INCLUDE_FBE -DTW_INCLUDE_FBE_METADATA_DECRYPT，并链
@@ -210,41 +230,32 @@ TW_HAS_DOWNLOAD_MODE := true
 # 本机是 FBE，开了也没用，别开。
 #
 # ##########################################################################
-# 2026-12-17：先关掉 /data 解密（本次改动）
+# crypto-4.1：重新打开解密（本树的当前状态）
 # ##########################################################################
-# 关掉的原因（真机日志，见 docs/06_FBE解密崩溃定位与修复.md）：
-#   TWRP 的 fscrypt 路径要 android.hardware.keymaster@4.0::IKeymasterDevice/default，
-#   本机 /vendor/bin/hw 只有 4.1-service-qti，lazy 拉起必然失败；而在
-#   hwservicemanager 拿不到 framework VINTF 的情况下，KmDevice::enumerateAvailableDevices()
-#   直接 CHECK 失败 -> SIGABRT -> init 每 ~5 秒重新拉起 recovery -> 屏幕一闪一闪。
-#   这条链子在本机 recovery 里没跑通过，继续开着只会一直崩 + 一直闪。
+# 上游 main 分支为了止血关掉过 /data 解密，关掉的原因：TWRP 11 原版 crypto/fscrypt
+# 写死去枚举 android.hardware.keymaster@4.0，而本平台 vendor 的 VINTF 只声明 @4.1；
+# 枚举不到实例时 KmDevice::enumerateAvailableDevices() 还会 CHECK 失败 -> SIGABRT ->
+# init 每 ~5 秒重拉 recovery -> 屏幕一闪一闪。
 #
-# 关掉之后的行为：
-#   TWRP 不再编译/链接 libcryptfsfde、libtwrpfscrypt、keystore，不解 fscrypt，
-#   不碰 keymaster / gatekeeper / qseecom（device.mk 里的 blob 和
-#   init.recovery.qcom.rc 里那几个 HAL 服务也一起注释掉了）。
-#   /data 会以“加密、无法解密”的状态显示，需要解密就 Format Data 或进系统处理。
+# crypto-4.1 分支的做法是重新打开解密，并给 TWRP 源码打 4 个补丁（见本树 patches/）：
+#   0001  直接取 android.hardware.keymaster@4.1::IKeymasterDevice/default，不再走会
+#         CHECK 崩溃的枚举；拿不到就降级为“解不开”，不会闪屏循环。
+#   0002  解密流程改动（移植自同族手表 OWW231 上已跑通的版本）：默认解用户 0、
+#         upgradeKey 带空参数重试、补齐日志。
+#   0003  硬件包裹密钥（wrappedkey_v0）：DE key 的 keymaster_key_blob 是 QTI CBOR 封包，
+#         不能当普通 GCM 包解，改走 exportKey + FLAG_WRAPPED 安装。
+#   0004  取 keymaster 4.1 实例时带重试（最多等 20 秒），避免 HAL 还没注册就拿到空。
+# 这些补丁由 CI 在 repo sync 之后、编译之前打到 bootable/recovery 上。
 #
-# 为什么是“注释掉”而不是写 false：bootable/recovery/Android.mk 里有一处
-#   ifneq ($(TW_INCLUDE_CRYPTO),)  —— 只要变量非空（连 false 也算）就会把
-#   vold_prepare_subdirs / fscryptpolicyget / servicemanager 这些塞进 ramdisk。
-#   所以要让解密真正彻底关掉，必须让这几个变量保持未定义。
+# 注意：上游在 2026-12-23 把 patches/ 从仓库里删了（提交说明“按需求删除”），但它们
+# 仍留在该分支的历史里（9f7ae65）。没有这些补丁解密不可能工作，而 crypto-4.1 这个
+# 分支的意义就是解密，所以本树把它们恢复了回来（README 里有说明）。CI 里可以用
+# workflow_dispatch 的开关关掉补丁做对照构建。
 #
-# ##########################################################################
-# 2026-12-17 夜：crypto-4.1 实验分支 —— 重新打开解密
-# ##########################################################################
-# 上一版把解密关掉只是止血（先能进 recovery）。这一版在分支 crypto-4.1 上重新打开，
-# 关键差异只有一个：用 patches/0001-crypto-keymaster-4.1-fallback.patch 让
-# crypto/fscrypt 在 @4.0 描述符枚举不到实例时，改用 @4.1 描述符去问
-# android.hardware.keymaster@4.1::IKeymasterDevice/default（本机 vendor 只注册了这个）。
-# 4.1 是 4.0 的超集，拿到实例后原来的 4.0 调用全部可用 —— 之前是"找不到"，
-# 不是"不兼容"，所以这个补丁就够了，不需要换 TWRP 版本或写转发 shim。
-# 配套改动：device.mk 恢复 crypto blob、init.recovery.qcom.rc 恢复 HAL 服务
+# 配套：device.mk 里的 crypto blob、init.recovery.qcom.rc 里的 HAL 服务
 # （keystore / keystore_auth / qseecomd / keymaster / gatekeeper）、
 # recovery/root/system/etc/vintf/manifest.xml 提供 framework manifest、
-# twrp.fstab/recovery.fstab 的 /data 补 keydirectory=/data/unencrypted/key。
-# 实测不行就 git checkout main 回到稳定版，稳定镜像不受影响。
-# 注意：仍不能写 metadata_encryption=，本机确实没有 dm-default-key。
+# twrp.fstab/recovery.fstab 的 /data 显式写 keydirectory=/data/unencrypted/key。
 TW_INCLUDE_CRYPTO := true
 TW_INCLUDE_CRYPTO_FBE := true
 TW_INCLUDE_FBE_METADATA_DECRYPT := true

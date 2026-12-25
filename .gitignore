@@ -1,0 +1,3 @@
+# Python bytecode from running tools/verify_recovery_image.py
+__pycache__/
+*.pyc

@@ -1,0 +1,10 @@
+# Keep text files LF on every platform: shell scripts, init rc files and patches break
+# when a CRLF checkout smuggles \r into them.  Binary blobs are never converted.
+* text=auto eol=lf
+
+*.patch text eol=lf
+prebuilt/zImage binary
+prebuilt/*.img binary
+prebuilt/vendor/bin/** binary
+recovery/root/vendor/bin/** binary
+*.so binary

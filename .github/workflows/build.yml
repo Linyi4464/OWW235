@@ -1,12 +1,29 @@
-name: Build TWRP (OWW251)
+name: Build TWRP (OWW235)
 
 on:
   workflow_dispatch:
+    inputs:
+      apply_crypto_patches:
+        description: "Apply patches/ (keymaster 4.1 + hw-wrapped key) to the TWRP source before building"
+        type: boolean
+        default: true
   push:
-    branches: [ main ]
+    branches: [ main, crypto-4.1 ]
 
 permissions:
   contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVICE: OWW235
+  TWRP_MANIFEST_URL: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git
+  TWRP_MANIFEST_BRANCH: twrp-11
+  # AOSP AVB test key. The stock OWW235 vbmeta / recovery footer are signed with this key,
+  # so the TWRP image has to be signed with it as well (see BoardConfig.mk, AVB section).
+  AVB_TEST_KEY: external/avb/test/data/testkey_rsa4096.pem
 
 jobs:
   build:
@@ -14,10 +31,20 @@ jobs:
     timeout-minutes: 360
     steps:
       - name: Checkout device tree
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Decide whether the crypto patches are applied
+        id: patches
+        run: |
+          apply=true
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.apply_crypto_patches }}" != "true" ]; then
+            apply=false
+          fi
+          echo "apply=$apply" >> "$GITHUB_OUTPUT"
+          echo "crypto patches: $apply"
 
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main
         with:
           tool-cache: true
           android: true
@@ -37,6 +64,7 @@ jobs:
           sudo swapoff -a 2>/dev/null || true
           sudo rm -f /swapfile 2>/dev/null || true
           df -h /
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -50,13 +78,42 @@ jobs:
           sudo install -m 755 /tmp/repo /usr/local/bin/repo
           gcc --version | head -1; python3 --version; repo --version | head -1
 
-      - name: repo init and sync (TWRP 11 minimal manifest - matches the previously booting build)
+      - name: repo init and sync (TWRP 11 minimal manifest - same source as the upstream x2 tree)
         run: |
           mkdir -p "$GITHUB_WORKSPACE/twrp"
           cd "$GITHUB_WORKSPACE/twrp"
-          repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-11
+          repo init --depth=1 -u "$TWRP_MANIFEST_URL" -b "$TWRP_MANIFEST_BRANCH"
           repo sync -j"$(nproc)" -c --no-clone-bundle --no-tags --force-sync
           df -h /
+
+      - name: Apply crypto patches to the TWRP source
+        if: steps.patches.outputs.apply == 'true'
+        run: |
+          cd "$GITHUB_WORKSPACE/twrp"
+          shopt -s nullglob
+          patches=("$GITHUB_WORKSPACE"/patches/*.patch)
+          if [ ${#patches[@]} -eq 0 ]; then echo "!! patches/ 是空的"; exit 1; fi
+          for p in "${patches[@]}"; do
+            echo "=== applying $(basename "$p") ==="
+            if ! patch -p1 --forward --batch -i "$p"; then
+              echo "!! 补丁打不上: $p"
+              find . -name "*.rej" -not -path "./.repo/*" -exec sh -c 'echo "--- $1"; cat "$1"' _ {} \;
+              exit 1
+            fi
+          done
+          if find bootable/recovery -name "*.rej" | grep -q .; then echo "!! 残留 .rej 文件"; exit 1; fi
+          echo "=== 验证补丁落点 ==="
+          K=crypto/fscrypt
+          grep -n "got @4.1::IKeymasterDevice/default directly" bootable/recovery/$K/Keymaster.cpp
+          grep -n "getKeymaster41WithRetry" bootable/recovery/$K/Keymaster.cpp
+          grep -n "DBG km-upg" bootable/recovery/$K/KeyStorage.cpp
+          grep -n "retrieveKeyHwWrapped" bootable/recovery/$K/KeyStorage.cpp bootable/recovery/$K/KeyUtil.cpp
+          grep -n "is_hw_wrapped_key_dir" bootable/recovery/$K/FsCrypt.cpp
+          echo "=== 确认会 CHECK 崩溃的枚举函数已经不被调用（注释行除外） ==="
+          if grep -n "enumerateAvailableDevices()" bootable/recovery/$K/Keymaster.cpp | grep -v -E "^[0-9]+:[[:space:]]*//"; then
+            echo "!! 仍在调用 enumerateAvailableDevices()"; exit 1
+          fi
+          echo "OK: 已无调用"
 
       - name: Diagnose TWRP sources
         run: |
@@ -65,21 +122,24 @@ jobs:
           ls -la vendor/twrp 2>/dev/null || echo "!! 没有 vendor/twrp"
           echo "=== vendor/twrp/config ==="
           ls -la vendor/twrp/config 2>/dev/null || echo "!! 没有 config 目录"
-          echo "=== common.mk 前 40 行 ==="
-          head -40 vendor/twrp/config/common.mk 2>/dev/null || echo "!! 没有 common.mk"
           echo "=== common.mk 里的 PRODUCT_PACKAGES ==="
           grep -n "PRODUCT_PACKAGES" vendor/twrp/config/common.mk 2>/dev/null | head -20 || true
           echo "=== bootable/recovery 是不是 TWRP 的 ==="
           ls bootable/recovery | head -10
           grep -c "libguitwrp" bootable/recovery/Android.mk 2>/dev/null || true
+          echo "=== AVB 测试密钥在源码树里吗 ==="
+          ls -la "$AVB_TEST_KEY"
+
       - name: Install device tree
         run: |
           mkdir -p twrp/device/oppo
-          rsync -a --exclude .git --exclude .github --exclude twrp --exclude out --exclude "*.zip" "$GITHUB_WORKSPACE/" twrp/device/oppo/OWW251/
-          chmod +x twrp/device/oppo/OWW251/recovery/root/system/bin/* || true
-          chmod +x twrp/device/oppo/OWW251/prebuilt/vendor/bin/qseecomd || true
-          chmod +x twrp/device/oppo/OWW251/prebuilt/vendor/bin/hw/* || true
-          find twrp/device/oppo/OWW251 -maxdepth 2 -type d | sort
+          rsync -a --exclude .git --exclude .github --exclude twrp --exclude out \
+                   --exclude patches --exclude tools --exclude "*.zip" \
+                   "$GITHUB_WORKSPACE/" twrp/device/oppo/$DEVICE/
+          chmod +x twrp/device/oppo/$DEVICE/recovery/root/system/bin/* || true
+          chmod +x twrp/device/oppo/$DEVICE/prebuilt/vendor/bin/qseecomd || true
+          chmod +x twrp/device/oppo/$DEVICE/prebuilt/vendor/bin/hw/* || true
+          find twrp/device/oppo/$DEVICE -maxdepth 2 -type d | sort
 
       - name: Build recoveryimage
         run: |
@@ -87,15 +147,15 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
           source build/envsetup.sh
-          lunch twrp_OWW251-eng
+          lunch twrp_$DEVICE-eng
           m recoveryimage -j"$(nproc)"
-          ls -la out/target/product/OWW251/*.img
+          ls -la out/target/product/$DEVICE/*.img
           echo "=== 诊断: recovery root 内容 ==="
-          du -sh out/target/product/OWW251/recovery/root || true
-          ls out/target/product/OWW251/recovery/root/system/bin 2>/dev/null | head -20 || true
-          ls -la out/target/product/OWW251/recovery/root/system/bin/twrp 2>/dev/null || echo "!! 没有 system/bin/twrp"
+          du -sh out/target/product/$DEVICE/recovery/root || true
+          ls out/target/product/$DEVICE/recovery/root/system/bin 2>/dev/null | head -20 || true
+          ls -la out/target/product/$DEVICE/recovery/root/system/bin/twrp 2>/dev/null || echo "!! 没有 system/bin/twrp"
           echo "=== 诊断: crypto 相关（这一版必须都在） ==="
-          R=out/target/product/OWW251/recovery/root
+          R=out/target/product/$DEVICE/recovery/root
           check() { # $1=名字 之后是候选路径
             n="$1"; shift
             for f in "$@"; do [ -e "$R/$f" ] && { echo "OK   $f"; return 0; }; done
@@ -125,17 +185,41 @@ jobs:
           grep -n "keystore\|keymaster\|qseecom\|gatekeeper\|enforce" "$R/init.recovery.qcom.rc" | head -40 || true
           if [ -n "$MISSING" ]; then echo "!! 缺件:$MISSING"; exit 1; fi
 
+      - name: Verify recovery image (boot header, AVB test-key signature, partition size)
+        working-directory: twrp
+        run: |
+          set -eo pipefail
+          IMG="$PWD/out/target/product/$DEVICE/recovery.img"
+          test -s "$IMG"
+          python3 "$GITHUB_WORKSPACE/tools/verify_recovery_image.py" "$IMG" --testkey "$AVB_TEST_KEY" | tee "$GITHUB_WORKSPACE/verify-report.txt"
+          {
+            echo "### recovery.img verification"
+            echo '```'
+            cat "$GITHUB_WORKSPACE/verify-report.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect artifact
+        working-directory: twrp
+        run: |
+          set -e
+          OUT="$GITHUB_WORKSPACE/artifact"
+          mkdir -p "$OUT"
+          cp "out/target/product/$DEVICE/recovery.img" "$OUT/twrp-$DEVICE-recovery.img"
+          cp "$GITHUB_WORKSPACE/verify-report.txt" "$OUT/"
+          (cd "$OUT" && sha256sum twrp-$DEVICE-recovery.img > SHA256SUMS && cat SHA256SUMS)
+          ls -la "$OUT"
+
       - name: Upload flashable image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: twrp-OWW251-${{ github.run_number }}
-          path: |
-            twrp/out/target/product/OWW251/recovery.img
+          name: twrp-$DEVICE-${{ github.run_number }}
+          path: artifact/
           retention-days: 30
 
       - name: Upload build logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-logs-${{ github.run_number }}
           path: |

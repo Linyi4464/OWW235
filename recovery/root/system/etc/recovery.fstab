@@ -1,16 +1,19 @@
-# OPPO Watch X2 (OWW251) - fs_mgr 格式 fstab
+# OPPO Watch Sport (OWW235) - fs_mgr 格式 fstab
 #
 # 这个文件是 init / fastbootd 用的（安装为 /system/etc/recovery.fstab）。
 # TWRP 自己的挂载表在同一个目录的 twrp.fstab（TWRP 优先读 /etc/twrp.fstab）。
 #
-# 与原厂 recovery.fstab 的差异：
-#   * 去掉不存在的 odm 分区（真机 super 元数据里只有 system/system_ext/vendor/product）
-#   * metadata 用 /dev/block/bootdevice/by-name，和原厂一致
+# 与 OWW235 A.81 原厂 recovery.fstab 的差异（其余逐字一致）：
+#   * 去掉 odm 行：super 元数据里只有 system/system_ext/vendor/product，原厂那一行是高通残留
+#   * 逻辑分区去掉 avb= / avb=vbmeta_system 标志（TWRP 里不做 AVB 校验）
+#   * metadata 去掉 wrappedkey 标志（本树不解 metadata 层，用不上）
 #   * userdata 是纯 FBE（fileencryption=...+wrappedkey_v0），没有 metadata 加密。
-#     原厂只有 fileencryption=，没有 keydirectory= / metadata_encryption=。
-#     补了 wrappedkey 标志：fs_mgr 只认 flags 列里单写的 wrappedkey 才会把
-#     fs_mgr_flags.wrapped_key 置 1（fileencryption= 里的 +wrappedkey_v0 不会）。
-#     不要加后两项，否则会误走 MetadataCrypt 分支并报
+#     原厂只有 fileencryption=（外加 checkpoint=fs），没有 keydirectory= /
+#     metadata_encryption=。这里补了 latemount（挂载交给 TWRP 自己做）、check、
+#     keydirectory=/data/unencrypted/key 和 wrappedkey 标志：fs_mgr 只认 flags 列里
+#     单写的 wrappedkey 才会把 fs_mgr_flags.wrapped_key 置 1（fileencryption= 里的
+#     +wrappedkey_v0 不会）。
+#     不要加 metadata_encryption=，否则会误走 MetadataCrypt 分支并报
 #     “Unable to decrypt metadata encryption”。
 
 #<src>                                                  <mnt_point>     <type>  <mnt_flags>                                                     <fs_mgr_flags>
