@@ -4,8 +4,9 @@
 Checks (all must pass, otherwise exit code 1):
   * Android boot image header matches the OWW235 stock values
     (v2, 4096-byte pages, load addresses, cmdline, OS version / patch level, dtb + recovery_dtbo)
-  * the image carries an AVB hash footer whose vbmeta is SHA256_RSA4096, rollback 1 / location 1,
-    flags 3, with a hash descriptor for "recovery" that matches the image data
+  * the image carries an AVB hash footer whose vbmeta looks like the stock OWW235 recovery footer
+    (SHA256_RSA4096, flags 0, rollback index 1 at location 0) with a hash descriptor for "recovery"
+    that matches the image data
   * the vbmeta signature is cryptographically valid and was made with the given test key
   * the image fits the recovery partition (64 MiB)
 
@@ -147,8 +148,13 @@ def check_avb(d, testkey_path, partition_size):
     print("    required_libavb=%d.%d algorithm=%s flags=%d rollback=%d rollback_index_location=%d release=%r" %
           (rmaj, rmin, ALG_NAMES.get(alg, alg), flags, rollback, rollback_loc, release.rstrip(b"\x00").decode("ascii", "replace")))
     check(alg == 2, "algorithm is SHA256_RSA4096")
-    check(flags == 3, "vbmeta flags == 3 (hashtree disabled | verification disabled)")
-    check(rollback == 1 and rollback_loc == 1, "rollback index == 1 at location 1")
+    # The footer must look exactly like the stock OWW235 A.81 recovery footer to ABL:
+    # SHA256_RSA4096, flags 0, rollback index 1 at location 0, signed with the AOSP test key.
+    # (BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS "--flags 3" and *_ROLLBACK_INDEX_LOCATION only affect
+    # vbmeta.img, which this recovery-only build does not generate; build/make/core/Makefile's
+    # add_hash_footer passes just --algorithm/--key/--rollback_index to the recovery footer.)
+    check(flags == 0, "vbmeta flags == 0 (same as the stock recovery footer)")
+    check(rollback == 1 and rollback_loc == 0, "rollback index == 1 at location 0 (same as stock)")
 
     # signature + hash over header || auxiliary data
     header = v[:256]

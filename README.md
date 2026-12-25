@@ -25,7 +25,7 @@ push 到 `main` / `crypto-4.1` 会自动触发 GitHub Actions；也可以在 Act
 CI 在编译完成后会用 `tools/verify_recovery_image.py` 检查镜像，任何一项不过构建就失败：
 
 - boot 头与 OWW235 原厂一致（header v2、4096 页、加载地址、cmdline、OS 版本 11.0.0 / 2024-03、含 dtb 与 recovery_dtbo）
-- 带 AVB hash footer，vbmeta 为 `SHA256_RSA4096`、rollback 1 / location 1、flags 3
+- 带 AVB hash footer，vbmeta 参数与 OWW235 原厂 recovery 的 footer 一致：`SHA256_RSA4096`、flags 0、rollback index 1 / location 0
 - **签名密钥是 AOSP 测试密钥** `external/avb/test/data/testkey_rsa4096.pem`，且签名用该密钥能验过
 - `recovery` 的 hash 描述符与镜像数据吻合；镜像不超过 recovery 分区的 64 MiB
 

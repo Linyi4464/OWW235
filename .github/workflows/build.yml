@@ -186,6 +186,10 @@ jobs:
           if [ -n "$MISSING" ]; then echo "!! 缺件:$MISSING"; exit 1; fi
 
       - name: Verify recovery image (boot header, AVB test-key signature, partition size)
+        id: verify
+        # Do not abort here: the image and the report are still uploaded below (artifact name
+        # gets a -UNVERIFIED suffix) and the run is failed by the final step instead.
+        continue-on-error: true
         working-directory: twrp
         run: |
           set -eo pipefail
@@ -213,9 +217,15 @@ jobs:
       - name: Upload flashable image
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: twrp-$DEVICE-${{ github.run_number }}
+          name: twrp-${{ env.DEVICE }}-${{ github.run_number }}${{ steps.verify.outcome != 'success' && '-UNVERIFIED' || '' }}
           path: artifact/
           retention-days: 30
+
+      - name: Fail the run if the image did not verify
+        if: steps.verify.outcome != 'success'
+        run: |
+          echo "!! recovery.img 没有通过校验（见本步之前的报告；artifact 名带 -UNVERIFIED，不要刷）"
+          exit 1
 
       - name: Upload build logs on failure
         if: failure()

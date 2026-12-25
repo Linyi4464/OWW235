@@ -126,10 +126,17 @@ TARGET_RECOVERY_DEVICE_DIRS += $(DEVICE_PATH)
 # AVB：recovery.img 带 hash footer，用 AOSP 测试密钥签名（与上游 x2 树一致）
 # ---------------------------------------------------------------------------
 # OWW235 A.81 原厂 vbmeta 链里只有 boot / dtbo 的 hash 描述符，没有 recovery；
-# 原厂 recovery.img 自带一个用 OPPO 密钥签的 footer。这里按上游 crypto-4.1 的做法，
-# 给 TWRP 的 recovery.img 重新生成 footer，签名密钥换成 AOSP 的测试密钥：
+# 原厂 recovery.img 自带一个 footer，它的签名密钥就是 AOSP 的测试密钥
+# （内嵌公钥模数的 SHA-256 与 testkey_rsa4096.pem 相同），ABL 信任的就是这把公钥。
+# 所以 TWRP 的 recovery.img 必须也用这把密钥签：
 #   external/avb/test/data/testkey_rsa4096.pem   （SHA256_RSA4096）
-# CI 的 "Verify image" 步骤会用这把密钥做 avbtool verify_image，签不对直接失败。
+#
+# 下面 --flags 3 和 ROLLBACK_INDEX_LOCATION 沿用上游的写法，但要清楚它们只对 vbmeta.img
+# 的生成起作用：build/make/core/Makefile 的 add_hash_footer 只给 recovery 的 footer 传
+# --algorithm / --key / --rollback_index，而本构建不产出 vbmeta.img。所以 recovery
+# footer 实际是 flags=0 / rollback=1 / location=0 —— 与原厂 recovery 的 footer 完全一致。
+# CI 的 "Verify recovery image" 步骤用 tools/verify_recovery_image.py 核对以上全部，
+# 并用这把密钥做真实的 RSA 验签；不过直接构建失败。
 BOARD_AVB_ENABLE := true
 BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
 BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
