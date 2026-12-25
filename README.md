@@ -1,18 +1,17 @@
 # OPPO Watch Sport（OWW235）TWRP 3.7.0_11
 
 由 [Stvev25/OWW251-TWRP](https://github.com/Stvev25/OWW251-TWRP) 的 **`crypto-4.1`** 分支
-（`a6f49b6`）移植到 OPPO Watch Sport。原树是为 OPPO Watch X2（OWW251）做的，感谢原作者；
-Root 方法与交流渠道见文末。
+（`a6f49b6`）移植到 OPPO Watch Sport，做法遵从原作者：不改 TWRP 源码、不打补丁，只换设备相关
+的部分。原树是为 OPPO Watch X2（OWW251）做的，感谢原作者；Root 方法与交流渠道见文末。
 
 - 机型：OPPO Watch Sport，型号 **OWW235**，固件 **A.81**（`OWW235_11_A.81`，Android 11 / `RKQ1.220916.001.11`）
 - 平台：高通 monaco，纯 32 位 arm，eMMC，动态分区在 4 GiB 的 `/super` 内
-- TWRP 3.7.0_11（minimal manifest `twrp-11`），带 `/data` 解密（FBE + 硬件包裹密钥 `wrappedkey_v0`）
+- TWRP 3.7.0_11（minimal manifest `twrp-11`），crypto 开关保持上游 `crypto-4.1` HEAD 的状态（打开）
 - 不需要解锁 BL：原厂 vbmeta 链只校验 `boot` / `dtbo`，不校验 `recovery`
 
 ## 构建
 
-push 到 `main` / `crypto-4.1` 会自动触发 GitHub Actions；也可以在 Actions 页手动运行，
-手动时可选择是否打 crypto 补丁（见下文）。
+push 到 `main` / `crypto-4.1` 会自动触发 GitHub Actions，也可以在 Actions 页手动运行。
 
 产物在该次 run 的 Artifacts → `twrp-OWW235-<run>`：
 
@@ -22,7 +21,8 @@ push 到 `main` / `crypto-4.1` 会自动触发 GitHub Actions；也可以在 Act
 | `SHA256SUMS` | 镜像的 SHA-256 |
 | `verify-report.txt` | CI 对镜像做的校验报告（见下一节） |
 
-CI 在编译完成后会用 `tools/verify_recovery_image.py` 检查镜像，任何一项不过构建就失败：
+CI 在编译完成后会用 `tools/verify_recovery_image.py` 检查镜像，任何一项不过构建就失败
+（artifact 名会带 `-UNVERIFIED` 后缀）：
 
 - boot 头与 OWW235 原厂一致（header v2、4096 页、加载地址、cmdline、OS 版本 11.0.0 / 2024-03、含 dtb 与 recovery_dtbo）
 - 带 AVB hash footer，vbmeta 参数与 OWW235 原厂 recovery 的 footer 一致：`SHA256_RSA4096`、flags 0、rollback index 1 / location 0
@@ -55,30 +55,13 @@ OWW235 A.81 固件 vendor / system 里的 keymaster、gatekeeper、qseecom 等�
 | vendor VINTF manifest | 换成 OWW235 A.81 `/vendor/etc/vintf/manifest.xml`（只比 X2 少一个与 crypto 无关的 HAL） |
 | 指纹 / 机型 | `OPPO/OWW235/OWW235:11/RKQ1.220916.001.11_A.81.261009234121/01:user/release-keys` |
 | 动态分区 | 组上限按实测改成 4294967296；super 里同样只有 system / system_ext / vendor / product（没有 odm） |
-| crypto 补丁 | 从上游分支历史里恢复了 `patches/` 的 4 个补丁（见下） |
+| TWRP 源码 | 不改。上游 `crypto-4.1` HEAD 已删除其 `patches/`，这里不再补回 |
 | CI | 新增镜像校验步骤；第三方 action 固定到 commit；产物附带 SHA256SUMS 和校验报告 |
-| 其它 | 去掉两个文件的 UTF-8 BOM；加 `.gitattributes` 强制 LF（Windows 克隆不再把脚本和补丁变成 CRLF） |
+| 其它 | 去掉两个文件的 UTF-8 BOM；加 `.gitattributes` 强制 LF（Windows 克隆不再把脚本变成 CRLF） |
 
 `recovery.fstab` / `twrp.fstab` 的数据行与上游完全相同——已对照 OWW235 原厂 recovery
 ramdisk 里的 `recovery.fstab` 逐项核实（/data 为 f2fs + `fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0`，
 没有 metadata 加密）。
-
-### 关于 `patches/`
-
-上游在 2026-12-23 把 `patches/` 从仓库里删了（提交说明“按需求删除”），但它仍留在该分支的
-历史里（`9f7ae65`）。没有这些补丁，TWRP 11 原版的 crypto 代码会去枚举 `keymaster@4.0`
-（本平台 vendor 只声明 `@4.1`），解密不可能工作，枚举失败还会 `CHECK` 崩溃导致反复闪屏。
-`crypto-4.1` 这个分支的意义就是解密，所以这里把它们恢复了回来：
-
-| 补丁 | 作用 |
-| --- | --- |
-| `0001-crypto-keymaster-4.1-direct-and-no-abort.patch` | 直接取 `android.hardware.keymaster@4.1::IKeymasterDevice/default`，不再走会崩的枚举 |
-| `0002-crypto-decrypt-flow.patch` | 解密流程改动（默认解用户 0、`upgradeKey` 带空参数重试等） |
-| `0003-crypto-hw-wrapped-key.patch` | 硬件包裹密钥（`wrappedkey_v0`）：走 `exportKey` + `FLAG_WRAPPED` 安装 |
-| `0004-crypto-keymaster-wait.patch` | 取 keymaster 实例时带重试（最多 20 秒） |
-
-CI 在 `repo sync` 之后用 GNU `patch -p1` 顺序打这 4 个补丁，并检查落点；打不上直接失败。
-想要不打补丁的对照构建，在 Actions 页手动运行并取消勾选 `apply_crypto_patches`。
 
 ## 刷入
 
@@ -102,16 +85,18 @@ CI 在 `repo sync` 之后用 GNU `patch -p1` 顺序打这 4 个补丁，并检�
 
 ## 已知限制
 
-- **解密尚未在 OWW235 真机上验证。** 补丁和 crypto 流程来自上游 X2 的实机调通版本，
-  本机与之同平台、同一套 vendor 二进制，但 OWW235 上的实际解密结果还需要实测。
-  进 TWRP 后可以在终端运行 `twrp-crypto-check.sh`，输出在 `/tmp/crypto-check.log`。
+- **解密尚未在 OWW235 真机上验证。** 本树按作者的做法没有给 TWRP 源码打补丁；TWRP 11 原版
+  crypto 代码找的是 `keymaster@4.0`，而本平台 vendor 只声明 `@4.1`——上游 `main` 分支当初
+  关掉 crypto 就是因为这条路径解不开、枚举失败时还会 CHECK 崩溃导致反复闪屏。`crypto-4.1`
+  HEAD 在无补丁状态下的实际表现需要实测。进 TWRP 后可以在终端运行 `twrp-crypto-check.sh`，
+  输出在 `/tmp/crypto-check.log`。
 - 原厂系统开机时 `/vendor/bin/install-recovery.sh` 可能会用 `recovery-from-boot.p` 把 recovery
   恢复成原厂；`postrecoveryboot.sh` 会尝试阻止，但 `/vendor` 只读时不一定成功。
 - USB / MTP、fastbootd、EDL、备份恢复等行为继承自上游，均未在 OWW235 上验证。
 
 ## 致谢
 
-- 设备树与解密流程：[Stvev25/OWW251-TWRP](https://github.com/Stvev25/OWW251-TWRP)（OPPO Watch X2）
+- 设备树与 crypto 配置：[Stvev25/OWW251-TWRP](https://github.com/Stvev25/OWW251-TWRP)（OPPO Watch X2）
 - TWRP：[TeamWin](https://github.com/TeamWin)
 
 原作者提供的信息：

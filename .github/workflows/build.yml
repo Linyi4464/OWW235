@@ -2,11 +2,6 @@ name: Build TWRP (OWW235)
 
 on:
   workflow_dispatch:
-    inputs:
-      apply_crypto_patches:
-        description: "Apply patches/ (keymaster 4.1 + hw-wrapped key) to the TWRP source before building"
-        type: boolean
-        default: true
   push:
     branches: [ main, crypto-4.1 ]
 
@@ -32,16 +27,6 @@ jobs:
     steps:
       - name: Checkout device tree
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Decide whether the crypto patches are applied
-        id: patches
-        run: |
-          apply=true
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.apply_crypto_patches }}" != "true" ]; then
-            apply=false
-          fi
-          echo "apply=$apply" >> "$GITHUB_OUTPUT"
-          echo "crypto patches: $apply"
 
       - name: Free disk space
         uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main
@@ -86,35 +71,6 @@ jobs:
           repo sync -j"$(nproc)" -c --no-clone-bundle --no-tags --force-sync
           df -h /
 
-      - name: Apply crypto patches to the TWRP source
-        if: steps.patches.outputs.apply == 'true'
-        run: |
-          cd "$GITHUB_WORKSPACE/twrp"
-          shopt -s nullglob
-          patches=("$GITHUB_WORKSPACE"/patches/*.patch)
-          if [ ${#patches[@]} -eq 0 ]; then echo "!! patches/ 是空的"; exit 1; fi
-          for p in "${patches[@]}"; do
-            echo "=== applying $(basename "$p") ==="
-            if ! patch -p1 --forward --batch -i "$p"; then
-              echo "!! 补丁打不上: $p"
-              find . -name "*.rej" -not -path "./.repo/*" -exec sh -c 'echo "--- $1"; cat "$1"' _ {} \;
-              exit 1
-            fi
-          done
-          if find bootable/recovery -name "*.rej" | grep -q .; then echo "!! 残留 .rej 文件"; exit 1; fi
-          echo "=== 验证补丁落点 ==="
-          K=crypto/fscrypt
-          grep -n "got @4.1::IKeymasterDevice/default directly" bootable/recovery/$K/Keymaster.cpp
-          grep -n "getKeymaster41WithRetry" bootable/recovery/$K/Keymaster.cpp
-          grep -n "DBG km-upg" bootable/recovery/$K/KeyStorage.cpp
-          grep -n "retrieveKeyHwWrapped" bootable/recovery/$K/KeyStorage.cpp bootable/recovery/$K/KeyUtil.cpp
-          grep -n "is_hw_wrapped_key_dir" bootable/recovery/$K/FsCrypt.cpp
-          echo "=== 确认会 CHECK 崩溃的枚举函数已经不被调用（注释行除外） ==="
-          if grep -n "enumerateAvailableDevices()" bootable/recovery/$K/Keymaster.cpp | grep -v -E "^[0-9]+:[[:space:]]*//"; then
-            echo "!! 仍在调用 enumerateAvailableDevices()"; exit 1
-          fi
-          echo "OK: 已无调用"
-
       - name: Diagnose TWRP sources
         run: |
           cd "$GITHUB_WORKSPACE/twrp"
@@ -134,7 +90,7 @@ jobs:
         run: |
           mkdir -p twrp/device/oppo
           rsync -a --exclude .git --exclude .github --exclude twrp --exclude out \
-                   --exclude patches --exclude tools --exclude "*.zip" \
+                   --exclude tools --exclude "*.zip" \
                    "$GITHUB_WORKSPACE/" twrp/device/oppo/$DEVICE/
           chmod +x twrp/device/oppo/$DEVICE/recovery/root/system/bin/* || true
           chmod +x twrp/device/oppo/$DEVICE/prebuilt/vendor/bin/qseecomd || true

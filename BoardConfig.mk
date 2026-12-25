@@ -237,32 +237,22 @@ TW_HAS_DOWNLOAD_MODE := true
 # 本机是 FBE，开了也没用，别开。
 #
 # ##########################################################################
-# crypto-4.1：重新打开解密（本树的当前状态）
+# crypto-4.1：重新打开解密，不给 TWRP 源码打补丁（本树的当前状态，跟随上游 HEAD）
 # ##########################################################################
 # 上游 main 分支为了止血关掉过 /data 解密，关掉的原因：TWRP 11 原版 crypto/fscrypt
 # 写死去枚举 android.hardware.keymaster@4.0，而本平台 vendor 的 VINTF 只声明 @4.1；
 # 枚举不到实例时 KmDevice::enumerateAvailableDevices() 还会 CHECK 失败 -> SIGABRT ->
 # init 每 ~5 秒重拉 recovery -> 屏幕一闪一闪。
 #
-# crypto-4.1 分支的做法是重新打开解密，并给 TWRP 源码打 4 个补丁（见本树 patches/）：
-#   0001  直接取 android.hardware.keymaster@4.1::IKeymasterDevice/default，不再走会
-#         CHECK 崩溃的枚举；拿不到就降级为“解不开”，不会闪屏循环。
-#   0002  解密流程改动（移植自同族手表 OWW231 上已跑通的版本）：默认解用户 0、
-#         upgradeKey 带空参数重试、补齐日志。
-#   0003  硬件包裹密钥（wrappedkey_v0）：DE key 的 keymaster_key_blob 是 QTI CBOR 封包，
-#         不能当普通 GCM 包解，改走 exportKey + FLAG_WRAPPED 安装。
-#   0004  取 keymaster 4.1 实例时带重试（最多等 20 秒），避免 HAL 还没注册就拿到空。
-# 这些补丁由 CI 在 repo sync 之后、编译之前打到 bootable/recovery 上。
-#
-# 注意：上游在 2026-12-23 把 patches/ 从仓库里删了（提交说明“按需求删除”），但它们
-# 仍留在该分支的历史里（9f7ae65）。没有这些补丁解密不可能工作，而 crypto-4.1 这个
-# 分支的意义就是解密，所以本树把它们恢复了回来（README 里有说明）。CI 里可以用
-# workflow_dispatch 的开关关掉补丁做对照构建。
-#
-# 配套：device.mk 里的 crypto blob、init.recovery.qcom.rc 里的 HAL 服务
-# （keystore / keystore_auth / qseecomd / keymaster / gatekeeper）、
-# recovery/root/system/etc/vintf/manifest.xml 提供 framework manifest、
-# twrp.fstab/recovery.fstab 的 /data 显式写 keydirectory=/data/unencrypted/key。
+# crypto-4.1 分支在 HEAD 上重新打开了解密，并且已经把当年实验用的 patches/ 删掉。
+# 本树遵从作者的做法：不修改 TWRP 源码，只保留设备树这一侧的配套——
+#   * device.mk 里的 crypto blob（keymaster@3.0/4.0/4.1、gatekeeper、qseecom 等）
+#   * init.recovery.qcom.rc 里的 HAL 服务（keystore / keystore_auth / qseecomd /
+#     keymaster / gatekeeper），以及 SELinux permissive、binderfs 链接
+#   * recovery/root/system/etc/vintf/manifest.xml 提供 framework manifest，
+#     prebuilt/vendor/etc/vintf/manifest.xml 提供 vendor manifest（hwservicemanager 要用）
+#   * twrp.fstab/recovery.fstab 的 /data 显式写 keydirectory=/data/unencrypted/key
+# 注意：仍不能写 metadata_encryption=，本机确实没有 dm-default-key。
 TW_INCLUDE_CRYPTO := true
 TW_INCLUDE_CRYPTO_FBE := true
 TW_INCLUDE_FBE_METADATA_DECRYPT := true
