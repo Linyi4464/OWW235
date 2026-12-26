@@ -56,18 +56,12 @@ OWW235 A.81 固件 vendor / system 里的 keymaster、gatekeeper、qseecom 等�
 | 指纹 / 机型 | `OPPO/OWW235/OWW235:11/RKQ1.220916.001.11_A.81.261009234121/01:user/release-keys` |
 | 动态分区 | 组上限按实测改成 4294967296；super 里同样只有 system / system_ext / vendor / product（没有 odm） |
 | TWRP 源码 | 不改。上游 `crypto-4.1` HEAD 已删除其 `patches/`，这里不再补回 |
-| `recovery.fstab` | 修上游的 `/data` 行：拆回 5 列（上游把后两列并在了一起，fs_mgr 读不通，BCB 读写失效），并且不写 `fileencryption=`。详见下文 |
 | CI | 新增镜像校验步骤；第三方 action 固定到 commit；产物附带 SHA256SUMS 和校验报告 |
 | 其它 | 去掉两个文件的 UTF-8 BOM；加 `.gitattributes` 强制 LF（Windows 克隆不再把脚本变成 CRLF） |
 
-`twrp.fstab` 的数据行与上游完全相同。`recovery.fstab` 只改了 `/data` 一行：
-
-- 上游把这行的挂载参数和 fs_mgr 参数并在一列，只有 4 列。fs_mgr 的 `ReadDefaultFstab()` 在
-  recovery 下读的就是这个文件，遇到不足 5 列的行会判整份文件失败，TWRP 和 init 都找不到
-  `/misc`：`adb reboot fastboot` 进不了 fastbootd，重启菜单里的 Recovery 也不重启
-  （实机日志：`failed to read default fstab`）。
-- 这一行不写 `fileencryption=`（原厂是 f2fs + `fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0`，
-  没有 metadata 加密）。原因见“已知限制”；TWRP 自己的加密配置在 `twrp.fstab`，不受影响。
+`recovery.fstab` / `twrp.fstab` 的数据行与上游完全相同——已对照 OWW235 原厂 recovery
+ramdisk 里的 `recovery.fstab` 逐项核实（/data 为 f2fs + `fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0`，
+没有 metadata 加密）。
 
 ## 刷入
 
@@ -85,19 +79,19 @@ OWW235 A.81 固件 vendor / system 里的 keymaster、gatekeeper、qseecom 等�
    sha256sum /dev/block/bootdevice/by-name/recovery           # 回读，应与上面相同
    ```
 
-4. 直接重启进 recovery（`adb reboot recovery`）。**不要先正常重启进系统**，原因见下。
+4. 重启进 recovery（`adb reboot recovery`，或重启时按住组合键）。
 
-> 原厂系统每次开机都会跑 `vendor_flash_recovery` 服务，用 `/vendor/recovery-from-boot.p` 把
-> recovery 还原成原厂（OWW235 A.81 实机确认）。所以正常重启进一次系统，TWRP 就没了，需要
-> 重新刷入；在 TWRP 里选“重启 → System”也是同样结果。反过来说，恢复原厂通常不必手动操作，
-> 需要时仍可用同样方式把备份 `dd` 回 `by-name/recovery`。
+恢复原厂 recovery 用同样方式把备份 `dd` 回 `by-name/recovery` 即可。
 
 ## 已知限制
 
-- **不支持 /data 解密。** 本树按作者的做法没有给 TWRP 源码打补丁（TWRP 11 原版 crypto 代码
-  找的是 `keymaster@4.0`，而本平台 vendor 只声明 `@4.1`）。实测让加密初始化继续往下走会导致
-  TWRP 主程序反复重启，所以 `recovery.fstab` 的 `/data` 行刻意不写 `fileencryption=`：加密
-  初始化停在“解析加密参数失败”，和之前读不到 fstab 时相同，`/data` 以未解密状态挂载。
+- **解密尚未在 OWW235 真机上验证。** 本树按作者的做法没有给 TWRP 源码打补丁；TWRP 11 原版
+  crypto 代码找的是 `keymaster@4.0`，而本平台 vendor 只声明 `@4.1`——上游 `main` 分支当初
+  关掉 crypto 就是因为这条路径解不开、枚举失败时还会 CHECK 崩溃导致反复闪屏。`crypto-4.1`
+  HEAD 在无补丁状态下的实际表现需要实测。进 TWRP 后可以在终端运行 `twrp-crypto-check.sh`，
+  输出在 `/tmp/crypto-check.log`。
+- 原厂系统开机时 `/vendor/bin/install-recovery.sh` 可能会用 `recovery-from-boot.p` 把 recovery
+  恢复成原厂；`postrecoveryboot.sh` 会尝试阻止，但 `/vendor` 只读时不一定成功。
 - USB / MTP、fastbootd、EDL、备份恢复等行为继承自上游，均未在 OWW235 上验证。
 
 ## 致谢
