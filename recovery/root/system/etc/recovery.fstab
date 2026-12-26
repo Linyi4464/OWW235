@@ -1,20 +1,28 @@
 # OPPO Watch Sport (OWW235) - fs_mgr 格式 fstab
 #
-# 这个文件是 init / fastbootd 用的（安装为 /system/etc/recovery.fstab）。
+# 这个文件给系统库用（安装为 /system/etc/recovery.fstab）：fs_mgr 的 ReadDefaultFstab()
+# 在 recovery 下读的就是它，TWRP 和 init 都靠它找到 /misc 来读写 BCB（启动控制块）。
 # TWRP 自己的挂载表在同一个目录的 twrp.fstab（TWRP 优先读 /etc/twrp.fstab）。
 #
 # 与 OWW235 A.81 原厂 recovery.fstab 的差异（其余逐字一致）：
 #   * 去掉 odm 行：super 元数据里只有 system/system_ext/vendor/product，原厂那一行是高通残留
 #   * 逻辑分区去掉 avb= / avb=vbmeta_system 标志（TWRP 里不做 AVB 校验）
 #   * metadata 去掉 wrappedkey 标志（本树不解 metadata 层，用不上）
-#   * userdata 是纯 FBE（fileencryption=...+wrappedkey_v0），没有 metadata 加密。
-#     原厂只有 fileencryption=（外加 checkpoint=fs），没有 keydirectory= /
-#     metadata_encryption=。这里补了 latemount（挂载交给 TWRP 自己做）、check、
+#   * userdata 是纯 FBE（原厂：fileencryption=...+wrappedkey_v0，另有 checkpoint=fs），没有
+#     metadata 加密。这里补了 latemount（挂载交给 TWRP 自己做）、check、
 #     keydirectory=/data/unencrypted/key 和 wrappedkey 标志：fs_mgr 只认 flags 列里
-#     单写的 wrappedkey 才会把 fs_mgr_flags.wrapped_key 置 1（fileencryption= 里的
-#     +wrappedkey_v0 不会）。
+#     单写的 wrappedkey 才会把 fs_mgr_flags.wrapped_key 置 1。
 #     不要加 metadata_encryption=，否则会误走 MetadataCrypt 分支并报
 #     “Unable to decrypt metadata encryption”。
+#
+#   * 每一行必须凑满 5 列（原厂就是 5 列）。fs_mgr 的 ReadDefaultFstab() 只要遇到一行
+#     不足 5 列，就判整份文件失败——TWRP 和 init 都靠它找 /misc，读不通时 BCB 读写全部
+#     失效：adb reboot fastboot 进不了 fastbootd，重启菜单里的 Recovery 也不重启。
+#     （上游 X2 树的 /data 行把后两列并在了一起，只有 4 列，就是这个毛病。）
+#   * 本文件刻意不写 fileencryption=。本树不打解密补丁，TWRP 的加密初始化一旦读到加密
+#     参数就会继续往下走，结果是 TWRP 主程序反复重启。去掉它，加密初始化停在
+#     “Unable to parse encryption options”，和 fstab 读不通时完全一样。
+#     TWRP 自己的加密配置在 twrp.fstab（那里保留 fileencryption=），不受影响。
 
 #<src>                                                  <mnt_point>     <type>  <mnt_flags>                                                     <fs_mgr_flags>
 system                                                  /system         ext4    ro,barrier=1,discard                                            wait,logical,first_stage_mount
@@ -23,7 +31,7 @@ vendor                                                  /vendor         ext4    
 product                                                 /product        ext4    ro,barrier=1,discard                                            wait,logical,first_stage_mount
 /dev/block/bootdevice/by-name/cache                     /cache          ext4    nosuid,noatime,nodev,barrier=1                                   wait,check
 /dev/block/bootdevice/by-name/metadata                  /metadata       ext4    noatime,nosuid,nodev,discard                                     wait,check,formattable
-/dev/block/bootdevice/by-name/userdata                  /data           f2fs    noatime,nosuid,nodev,discard,reserve_root=32768,resgid=1065,fsync_mode=nobarrier,inlinecrypt,latemount,wait,check,formattable,quota,reservedsize=128M,keydirectory=/data/unencrypted/key,fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0,wrappedkey
+/dev/block/bootdevice/by-name/userdata                  /data           f2fs    noatime,nosuid,nodev,discard,reserve_root=32768,resgid=1065,fsync_mode=nobarrier,inlinecrypt  latemount,wait,check,formattable,quota,reservedsize=128M,keydirectory=/data/unencrypted/key,wrappedkey
 /dev/block/bootdevice/by-name/persist                   /mnt/vendor/persist ext4 noatime,nosuid,nodev,barrier=1                                  wait
 /dev/block/bootdevice/by-name/misc                      /misc           emmc    defaults                                                        defaults
 /dev/block/bootdevice/by-name/boot                      /boot           emmc    defaults                                                        defaults
