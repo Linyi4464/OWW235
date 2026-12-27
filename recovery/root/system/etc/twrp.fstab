@@ -19,8 +19,9 @@
 #     fileencryption= 用来设置 fbe.contents / fbe.filenames，Decrypt_User 算
 #     gatekeeper 口令 hash 时需要。
 #     （以上取值已对照 OWW235 A.81 原厂 recovery.fstab 核实，与 X2 完全一致。）
-#   * /recovery 刻意不带 flashimg=1：本树不提供"覆盖官方 recovery"的能力，
-#     Install → Install Image 里选不到 recovery 分区，也没有 install-twrp.sh 脚本。
+#   * /recovery 带 flashimg=1（跟随作者 2026-12-27 的 main）：可在 Install →
+#     Install Image 里直接刷 recovery.img，也可在终端跑 install-twrp.sh 覆盖官方
+#     recovery。反方向（恢复原厂）用同样方式把备份 dd 回去即可。
 #
 # mount_point        fstype   device                                    flags
 
@@ -33,7 +34,7 @@
 # ---- 物理分区 ----
 /super               emmc     /dev/block/bootdevice/by-name/super       flags=display="Super";backup=0;flashimg=1
 /boot                emmc     /dev/block/bootdevice/by-name/boot        flags=display="Boot";backup=1;flashimg=1
-/recovery            emmc     /dev/block/bootdevice/by-name/recovery    flags=display="Recovery";backup=1
+/recovery            emmc     /dev/block/bootdevice/by-name/recovery    flags=display="Recovery";backup=1;flashimg=1
 /misc                emmc     /dev/block/bootdevice/by-name/misc        flags=display="Misc";backup=0
 /cache               ext4     /dev/block/bootdevice/by-name/cache       flags=display="Cache";wipeingui;backup=1
 /metadata            ext4     /dev/block/bootdevice/by-name/metadata    flags=display="Metadata";backup=0

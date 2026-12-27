@@ -177,6 +177,8 @@ TW_DEFAULT_BRIGHTNESS := 128
 TW_BRIGHTNESS_PATH := /sys/class/backlight/panel0-backlight/brightness
 TW_DEVICE_VERSION := OWW235
 TW_SKIP_COMPATIBILITY_CHECK := true
+# 手表震动马达在 recovery 里没有对应节点，2026-12-27 上游 main 加了这个开关避免报错
+TW_NO_HAPTICS := true
 
 # 本机 ABL 不传 androidboot.usbcontroller，TWRP 自带的 legacy android_usb init rc
 # 和 configfs 触发器都拿不到 UDC 名，adb/MTP 会整体失效。

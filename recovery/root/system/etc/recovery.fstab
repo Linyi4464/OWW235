@@ -9,12 +9,16 @@
 #   * metadata 去掉 wrappedkey 标志（本树不解 metadata 层，用不上）
 #   * userdata 是纯 FBE（fileencryption=...+wrappedkey_v0），没有 metadata 加密。
 #     原厂只有 fileencryption=（外加 checkpoint=fs），没有 keydirectory= /
-#     metadata_encryption=。这里补了 latemount（挂载交给 TWRP 自己做）、check、
-#     keydirectory=/data/unencrypted/key 和 wrappedkey 标志：fs_mgr 只认 flags 列里
-#     单写的 wrappedkey 才会把 fs_mgr_flags.wrapped_key 置 1（fileencryption= 里的
-#     +wrappedkey_v0 不会）。
+#     metadata_encryption=。这里补了 latemount（挂载交给 TWRP 自己做）、check 和
+#     wrappedkey 标志：fs_mgr 只认 flags 列里单写的 wrappedkey 才会把
+#     fs_mgr_flags.wrapped_key 置 1（fileencryption= 里的 +wrappedkey_v0 不会）。
 #     不要加 metadata_encryption=，否则会误走 MetadataCrypt 分支并报
 #     “Unable to decrypt metadata encryption”。
+#   * 每一行必须凑满 5 列：fs_mgr 的 ReadDefaultFstab() 遇到不足 5 列的行就判整份
+#     文件失败，TWRP 和 init 都找不到 /misc，BCB 读写全部失效（adb reboot fastboot
+#     进不了 fastbootd）。上游 X2 树 2026-12-19 起把 /data 行的后两列并在了一起，
+#     2026-12-27 作者在 main 上拆回 5 列（keydirectory= 从这份文件里去掉，交给
+#     TWRP 自己找 key；twrp.fstab 里保留），这里跟进同一行。
 
 #<src>                                                  <mnt_point>     <type>  <mnt_flags>                                                     <fs_mgr_flags>
 system                                                  /system         ext4    ro,barrier=1,discard                                            wait,logical,first_stage_mount
@@ -23,7 +27,7 @@ vendor                                                  /vendor         ext4    
 product                                                 /product        ext4    ro,barrier=1,discard                                            wait,logical,first_stage_mount
 /dev/block/bootdevice/by-name/cache                     /cache          ext4    nosuid,noatime,nodev,barrier=1                                   wait,check
 /dev/block/bootdevice/by-name/metadata                  /metadata       ext4    noatime,nosuid,nodev,discard                                     wait,check,formattable
-/dev/block/bootdevice/by-name/userdata                  /data           f2fs    noatime,nosuid,nodev,discard,reserve_root=32768,resgid=1065,fsync_mode=nobarrier,inlinecrypt,latemount,wait,check,formattable,quota,reservedsize=128M,keydirectory=/data/unencrypted/key,fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0,wrappedkey
+/dev/block/bootdevice/by-name/userdata                  /data           f2fs    noatime,nosuid,nodev,discard,reserve_root=32768,resgid=1065,fsync_mode=nobarrier,inlinecrypt latemount,wait,check,formattable,quota,reservedsize=128M,fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0,wrappedkey
 /dev/block/bootdevice/by-name/persist                   /mnt/vendor/persist ext4 noatime,nosuid,nodev,barrier=1                                  wait
 /dev/block/bootdevice/by-name/misc                      /misc           emmc    defaults                                                        defaults
 /dev/block/bootdevice/by-name/boot                      /boot           emmc    defaults                                                        defaults
